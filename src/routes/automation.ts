@@ -269,6 +269,44 @@ router.get("/audit/payments", async (req, res) => {
   });
 });
 
+/** Toplu denetim (salt okunur): tarih araligindaki giderler. */
+router.get("/audit/expenses", async (req, res) => {
+  const parseDay = (value: unknown, fallback: Date): Date => {
+    const text = typeof value === "string" ? value.trim() : "";
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00.000Z`) : fallback;
+    return Number.isNaN(date.getTime()) ? fallback : date;
+  };
+  const now = new Date();
+  const from = parseDay(req.query.from, new Date(now.getTime() - 400 * 24 * 3600 * 1000));
+  const to = parseDay(req.query.to, new Date(now.getTime() + 24 * 3600 * 1000));
+  const expenses = await prisma.expense.findMany({
+    where: { spentAt: { gte: from, lte: to } },
+    select: {
+      id: true,
+      spentAt: true,
+      amount: true,
+      paymentMethod: true,
+      description: true,
+      reference: true,
+      expenseItem: { select: { name: true } },
+    },
+    orderBy: { spentAt: "asc" },
+    take: 5000,
+  });
+  return res.json({
+    count: expenses.length,
+    expenses: expenses.map((e) => ({
+      id: e.id,
+      spentAt: e.spentAt.toISOString().slice(0, 10),
+      amount: Number(e.amount),
+      method: e.paymentMethod,
+      item: e.expenseItem.name,
+      description: e.description ?? "",
+      reference: e.reference ?? "",
+    })),
+  });
+});
+
 // ---------------------------------------------------------------- ekstre
 
 router.post("/bank-statement/preview", upload.single("file"), async (req, res) => {
