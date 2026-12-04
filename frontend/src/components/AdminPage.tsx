@@ -297,6 +297,11 @@ const MobileBankReportPage = lazy(() =>
     default: module.MobileBankReportPage,
   }))
 );
+const MobileSurplusPage = lazy(() =>
+  import("./admin/MobileSurplusPage").then((module) => ({
+    default: module.MobileSurplusPage,
+  }))
+);
 const MobileLeftoverPage = lazy(() =>
   import("./admin/MobileLeftoverPage").then((module) => ({
     default: module.MobileLeftoverPage,
@@ -1128,6 +1133,7 @@ function normalizeToastText(value: string): string {
       "/admin/reports/mobile-matrix": "REPORTS_MOBILE_MATRIX",
       "/admin/reports/mobile-bank": "REPORTS_MOBILE_BANK",
       "/admin/reports/mobile-leftover": "REPORTS_MOBILE_LEFTOVER",
+      "/admin/reports/mobile-surplus": "REPORTS_MOBILE_SURPLUS",
       "/admin/control/leftover-notes": "CONTROL_LEFTOVER_NOTES",
       "/admin/reports/monthly-ledger-print": "REPORTS_MONTHLY_LEDGER",
       "/admin/reports/fractional-closures": "REPORTS_FRACTIONAL",
@@ -1181,6 +1187,7 @@ function normalizeToastText(value: string): string {
       { path: "/admin/reports/mobile-matrix", key: "REPORTS_MOBILE_MATRIX" },
       { path: "/admin/reports/mobile-bank", key: "REPORTS_MOBILE_BANK" },
       { path: "/admin/reports/mobile-leftover", key: "REPORTS_MOBILE_LEFTOVER" },
+      { path: "/admin/reports/mobile-surplus", key: "REPORTS_MOBILE_SURPLUS" },
       { path: "/admin/control/leftover-notes", key: "CONTROL_LEFTOVER_NOTES" },
       { path: "/admin/reports/monthly-ledger-print", key: "REPORTS_MONTHLY_LEDGER" },
       { path: "/admin/reports/fractional-closures", key: "REPORTS_FRACTIONAL" },
@@ -9384,6 +9391,9 @@ function normalizeToastText(value: string): string {
             <NavLink className="btn btn-ghost" to="/admin/reports/mobile-leftover">
               Mobil Kalan Islemler
             </NavLink>
+            <NavLink className="btn btn-ghost" to="/admin/reports/mobile-surplus">
+              Mobil Fazla Odemeler
+            </NavLink>
           </div>
         </details>
 
@@ -13357,6 +13367,14 @@ function normalizeToastText(value: string): string {
           }
         />
         <Route
+          path="/reports/mobile-surplus"
+          element={
+            <Suspense fallback={<LazyAdminPageFallback />}>
+              <MobileSurplusPage request={authorizedRequest} />
+            </Suspense>
+          }
+        />
+        <Route
           path="/reports/mobile-bank"
           element={
             <Suspense fallback={<LazyAdminPageFallback />}>
@@ -14749,6 +14767,7 @@ function normalizeToastText(value: string): string {
       {!location.pathname.startsWith("/admin/reports/mobile-matrix") &&
         !location.pathname.startsWith("/admin/reports/mobile-bank") &&
         !location.pathname.startsWith("/admin/reports/mobile-leftover") &&
+        !location.pathname.startsWith("/admin/reports/mobile-surplus") &&
         !location.pathname.startsWith("/admin/expenses/mobile-report") && (
           <footer className="status-bar status-bar-fixed">{isPermissionDeniedText(message) ? "Admin panel hazir" : message}</footer>
         )}

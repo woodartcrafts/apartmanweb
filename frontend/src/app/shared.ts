@@ -48,6 +48,7 @@ export type AdminPageKey =
   | "REPORTS_MOBILE_MATRIX"
   | "REPORTS_MOBILE_BANK"
   | "REPORTS_MOBILE_LEFTOVER"
+  | "REPORTS_MOBILE_SURPLUS"
   | "CONTROL_LEFTOVER_NOTES"
   | "REPORTS_MONTHLY_BALANCE"
   | "REPORTS_MONTHLY_LEDGER"
@@ -1952,4 +1953,31 @@ export type LeftoverNotesResponse = {
   days: number | null;
   notes: LeftoverNote[];
   totals: { eksik: number; fazla: number; onay: number; ileri: number };
+};
+
+export type SurplusReason = "NO_OPEN_DEBT" | "OVERPAYMENT" | "NO_DOOR" | "UNAPPLIED";
+
+export type SurplusPaymentRow = {
+  paymentId: string;
+  paidAt: string;
+  total: number;
+  applied: number;
+  refunded: number;
+  surplus: number;
+  reason: SurplusReason;
+  description: string;
+};
+
+export type MobileSurplusApartment = {
+  doorNo: string | null;
+  name: string;
+  surplus: number;
+  payments: SurplusPaymentRow[];
+};
+
+export type MobileSurplusReportResponse = {
+  generatedAt: string;
+  lastDataAt: string | null;
+  totals: { surplus: number; apartmentCount: number; paymentCount: number; noDoor: number };
+  apartments: MobileSurplusApartment[];
 };

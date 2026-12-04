@@ -36,6 +36,7 @@ import { createAdminApartmentCreditRoutes } from "./adminApartmentCreditRoutes";
 import { createAdminPaymentAuditRoutes, saveDailyAuditReport } from "./adminPaymentAuditRoutes";
 import { buildLeftoverNotes } from "../utils/leftoverNotes";
 import { buildMobileBankReport } from "../utils/mobileBankReport";
+import { buildMobileSurplusReport } from "../utils/mobileSurplusReport";
 import { buildMobileLeftoverReport } from "../utils/mobileLeftoverReport";
 import { buildDifferenceReport } from "../utils/differenceReport";
 import { buildMobileMatrixApartmentDetail, buildMobileMatrixApartmentPdf, buildMobileMatrixPdf, getMobileMatrixLastDataAt, buildMobileMatrixReport } from "../utils/mobileMatrixReport";
@@ -9585,6 +9586,11 @@ router.get("/reports/leftover-mobile/differences", async (_req, res) => {
 
 router.get("/reports/bank-balance-mobile", async (_req, res) => {
   return res.json(await buildMobileBankReport());
+});
+
+// Mobil Fazla Odemeler: tahakkukla kapanmamis tahsilatlar (salt okunur).
+router.get("/reports/surplus-payments-mobile", async (_req, res) => {
+  return res.json(await buildMobileSurplusReport());
 });
 
 router.get("/reports/apartment-balance-matrix-mobile", async (_req, res) => {

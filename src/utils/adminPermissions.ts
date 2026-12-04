@@ -50,6 +50,7 @@ export type AdminPageKey =
   | "REPORTS_MOBILE_MATRIX"
   | "REPORTS_MOBILE_BANK"
   | "REPORTS_MOBILE_LEFTOVER"
+  | "REPORTS_MOBILE_SURPLUS"
   | "CONTROL_LEFTOVER_NOTES"
   | "REPORTS_MONTHLY_BALANCE"
   | "REPORTS_MONTHLY_LEDGER"
@@ -144,6 +145,7 @@ export const ADMIN_PAGE_DEFINITIONS: Array<{ key: AdminPageKey; label: string }>
   { key: "REPORTS_MOBILE_MATRIX", label: "Raporlar / Mobil / Mobil Matrix Raporu" },
   { key: "REPORTS_MOBILE_BANK", label: "Raporlar / Mobil / Mobil Banka Raporu" },
   { key: "REPORTS_MOBILE_LEFTOVER", label: "Raporlar / Mobil / Mobil Kalan Islemler" },
+  { key: "REPORTS_MOBILE_SURPLUS", label: "Raporlar / Mobil / Mobil Fazla Odemeler" },
   { key: "CONTROL_LEFTOVER_NOTES", label: "Kontrol / Kalan Islemler Notlari" },
   { key: "REPORTS_MONTHLY_BALANCE", label: "Raporlar / Finans / Aylik Bakiye Matrisi" },
   { key: "REPORTS_MONTHLY_LEDGER", label: "Sistem ve Duzeltme / Raporlar / Aylik Defter" },
@@ -315,6 +317,7 @@ export function mapRequestPathToAdminPage(pathname: string, method?: string): Ad
   if (pathname.startsWith("/reports/apartment-balance-matrix-mobile")) return "REPORTS_MOBILE_MATRIX";
   if (pathname.startsWith("/reports/bank-balance-mobile")) return "REPORTS_MOBILE_BANK";
   if (pathname.startsWith("/reports/leftover-mobile")) return "REPORTS_MOBILE_LEFTOVER";
+  if (pathname.startsWith("/reports/surplus-payments-mobile")) return "REPORTS_MOBILE_SURPLUS";
   if (pathname.startsWith("/reports/leftover-notes")) return "CONTROL_LEFTOVER_NOTES";
   if (pathname.startsWith("/reports/apartment-balance-matrix")) return "REPORTS_MONTHLY_BALANCE";
   if (pathname.startsWith("/reports/monthly-balance")) return "REPORTS_MONTHLY_BALANCE";
