@@ -332,6 +332,8 @@ router.post("/bank-statement/import", upload.single("file"), async (req, res) =>
 const reallocateSchema = z.object({
   reason: z.string().trim().min(3).max(300),
   dryRun: z.boolean().optional().default(true),
+  /** Odemenin notunda DOOR yoksa (dagitimsiz odeme) ya da yanlis daireye yazildiysa daire no elle verilir. */
+  doorNo: z.string().trim().min(1).max(10).optional(),
   items: z
     .array(z.object({ chargeId: z.string().min(1), amount: z.number().positive().max(10_000_000) }))
     .max(40),
@@ -356,7 +358,7 @@ router.post("/payments/:id/reallocate", async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ message: "Invalid request", errors: parsed.error.issues });
   }
-  const { items, reason, dryRun } = parsed.data;
+  const { items, reason, dryRun, doorNo: doorNoOverride } = parsed.data;
 
   const outcome = await prisma.$transaction(
     async (tx) => {
@@ -374,7 +376,7 @@ router.post("/payments/:id/reallocate", async (req, res) => {
         return { status: 404, body: { message: "Odeme bulunamadi" } };
       }
       const doorTag = parsePaymentNoteParts(payment.note).find((p) => p.startsWith("DOOR:"));
-      const doorNo = doorTag?.slice(5).trim();
+      const doorNo = doorNoOverride ?? doorTag?.slice(5).trim();
       if (!doorNo) {
         return { status: 400, body: { message: "Odemenin daire bilgisi (DOOR) yok, yeniden dagitilamaz" } };
       }
@@ -425,7 +427,13 @@ router.post("/payments/:id/reallocate", async (req, res) => {
         items: payment.itemLinks.map((link) => ({ chargeId: link.chargeId, amount: Number(link.amount) })),
       };
       const leftoverCents = totalCents - itemsCents;
-      const newNote = buildReallocatedNote(payment.note, leftoverCents);
+      let newNote = buildReallocatedNote(payment.note, leftoverCents);
+      if (doorNoOverride && doorNoOverride !== doorTag?.slice(5).trim()) {
+        // Daire elle verildi: nottaki DOOR etiketi yenisiyle degisir (yoksa eklenir).
+        const noteParts = parsePaymentNoteParts(newNote).filter((part) => !part.startsWith("DOOR:"));
+        noteParts.splice(Math.min(noteParts.length, 2), 0, `DOOR:${doorNoOverride}`);
+        newNote = noteParts.join(" | ");
+      }
       const after = { note: newNote, items: items.map((item) => ({ chargeId: item.chargeId, amount: item.amount })) };
 
       // Etkilenen tahakkuklarin yeni durumu (yazmadan once de hesaplanir, dry-run bunu gosterir).
