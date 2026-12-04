@@ -489,4 +489,193 @@ router.post("/payments/:id/reallocate", async (req, res) => {
   return res.status(outcome.status).json(outcome.body);
 });
 
+// ---------------------------------------------------------------- odemeyi bolme
+
+const splitSchema = z.object({
+  reason: z.string().trim().min(3).max(300),
+  dryRun: z.boolean().optional().default(true),
+  /** Her parca bir daireye gider; tutarlar toplami odeme tutarina esit olmali. */
+  parts: z
+    .array(
+      z.object({
+        doorNo: z.string().trim().min(1).max(10),
+        amount: z.number().positive().max(10_000_000),
+        items: z
+          .array(z.object({ chargeId: z.string().min(1), amount: z.number().positive().max(10_000_000) }))
+          .max(40),
+      })
+    )
+    .min(2)
+    .max(10),
+});
+
+/** Bolunen parcanin notu: banka referansi/aciklamasi korunur, daire ve bolme etiketi eklenir. */
+export function buildSplitPartNote(originalNote: string | null, doorNo: string, leftoverCents: number): string {
+  const preserved = parsePaymentNoteParts(originalNote).filter(
+    (part) => part.startsWith("BANK_REF:") || part.startsWith("BANK_DESC:") || part.startsWith("PAYMENT_UPLOAD:")
+  );
+  const parts = [...preserved, `DOOR:${doorNo}`, "BANK_SPLIT:MANUAL"];
+  if (leftoverCents > 0) parts.push(`UNAPPLIED:OVERPAYMENT:${(leftoverCents / 100).toFixed(2)}`);
+  parts.push(MANUAL_RECONCILE_LOCK_TAG);
+  return parts.join(" | ");
+}
+
+router.post("/payments/:id/split", async (req, res) => {
+  const parsed = splitSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ message: "Invalid request", errors: parsed.error.issues });
+  }
+  const { parts, reason, dryRun } = parsed.data;
+
+  const outcome = await prisma.$transaction(
+    async (tx) => {
+      const payment = await tx.payment.findUnique({
+        where: { id: req.params.id },
+        select: {
+          id: true,
+          paidAt: true,
+          totalAmount: true,
+          method: true,
+          note: true,
+          importBatchId: true,
+          createdById: true,
+          itemLinks: { select: { chargeId: true, amount: true } },
+        },
+      });
+      if (!payment) return { status: 404, body: { message: "Odeme bulunamadi" } };
+
+      const totalCents = cents(payment.totalAmount);
+      if (parts.reduce((sum, part) => sum + cents(part.amount), 0) !== totalCents) {
+        return { status: 400, body: { message: "Parca tutarlari toplami odeme tutarina esit olmali", total: totalCents / 100 } };
+      }
+
+      const doorNos = [...new Set(parts.map((part) => part.doorNo))];
+      const apartments = await tx.apartment.findMany({ where: { doorNo: { in: doorNos } }, select: { id: true, doorNo: true } });
+      if (apartments.length !== doorNos.length) return { status: 400, body: { message: "Daire bulunamadi" } };
+      const apartmentByDoor = new Map(apartments.map((a) => [a.doorNo, a.id]));
+
+      const allChargeIds = parts.flatMap((part) => part.items.map((item) => item.chargeId));
+      if (new Set(allChargeIds).size !== allChargeIds.length) {
+        return { status: 400, body: { message: "Ayni tahakkuk birden fazla kez verilemez" } };
+      }
+      const newCharges = await tx.charge.findMany({
+        where: { id: { in: allChargeIds } },
+        select: { id: true, apartmentId: true, amount: true },
+      });
+      if (newCharges.length !== allChargeIds.length) return { status: 400, body: { message: "Bilinmeyen tahakkuk var" } };
+      const chargeById = new Map(newCharges.map((charge) => [charge.id, charge]));
+
+      for (const part of parts) {
+        const partItemsCents = part.items.reduce((sum, item) => sum + cents(item.amount), 0);
+        if (partItemsCents > cents(part.amount)) {
+          return { status: 400, body: { message: "Parca kalemleri parca tutarini asiyor", doorNo: part.doorNo } };
+        }
+        if (part.items.some((item) => chargeById.get(item.chargeId)!.apartmentId !== apartmentByDoor.get(part.doorNo))) {
+          return { status: 400, body: { message: "Tahakkuklar parcanin dairesine ait olmali", doorNo: part.doorNo } };
+        }
+      }
+
+      // Tahakkukun BASKA odemelerle kapanan kismi: yeni tutar kalan borcu asamaz.
+      const oldChargeIds = payment.itemLinks.map((link) => link.chargeId);
+      const touchedIds = [...new Set([...allChargeIds, ...oldChargeIds])];
+      const others = await tx.paymentItem.groupBy({
+        by: ["chargeId"],
+        where: { chargeId: { in: touchedIds }, paymentId: { not: payment.id } },
+        _sum: { amount: true },
+      });
+      const othersPaid = new Map(others.map((row) => [row.chargeId, cents(row._sum.amount ?? 0)]));
+      for (const part of parts) {
+        for (const item of part.items) {
+          const charge = chargeById.get(item.chargeId)!;
+          if ((othersPaid.get(charge.id) ?? 0) + cents(item.amount) > cents(charge.amount)) {
+            return { status: 400, body: { message: "Bir tahakkuka kalan borcundan fazla yazilamaz", chargeId: charge.id } };
+          }
+        }
+      }
+
+      const plannedParts = parts.map((part) => {
+        const leftover = cents(part.amount) - part.items.reduce((sum, item) => sum + cents(item.amount), 0);
+        return { ...part, leftover: leftover / 100, note: buildSplitPartNote(payment.note, part.doorNo, leftover) };
+      });
+
+      const chargeRows = await tx.charge.findMany({
+        where: { id: { in: touchedIds } },
+        select: { id: true, amount: true, status: true },
+      });
+      const wantedByCharge = new Map(parts.flatMap((part) => part.items).map((item) => [item.chargeId, cents(item.amount)]));
+      const statusPlan = chargeRows.map((charge) => {
+        const paid = (othersPaid.get(charge.id) ?? 0) + (wantedByCharge.get(charge.id) ?? 0);
+        const nextStatus = paid >= cents(charge.amount) ? "CLOSED" : "OPEN";
+        return { chargeId: charge.id, paid: paid / 100, amount: Number(charge.amount), from: charge.status, to: nextStatus };
+      });
+
+      const before = {
+        total: totalCents / 100,
+        note: payment.note,
+        items: payment.itemLinks.map((link) => ({ chargeId: link.chargeId, amount: Number(link.amount) })),
+      };
+      const after = plannedParts.map((part) => ({ doorNo: part.doorNo, amount: part.amount, leftover: part.leftover, note: part.note, items: part.items }));
+
+      if (dryRun) {
+        return { status: 200, body: { dryRun: true, before, after, charges: statusPlan } };
+      }
+
+      const createdIds: string[] = [];
+      for (const [index, part] of plannedParts.entries()) {
+        let paymentId = payment.id;
+        if (index === 0) {
+          await tx.paymentItem.deleteMany({ where: { paymentId: payment.id } });
+          await tx.payment.update({
+            where: { id: payment.id },
+            data: { totalAmount: new Prisma.Decimal(part.amount.toFixed(2)), note: part.note },
+          });
+        } else {
+          const created = await tx.payment.create({
+            data: {
+              paidAt: payment.paidAt,
+              totalAmount: new Prisma.Decimal(part.amount.toFixed(2)),
+              method: payment.method,
+              note: part.note,
+              importBatchId: payment.importBatchId,
+              createdById: payment.createdById,
+            },
+            select: { id: true },
+          });
+          paymentId = created.id;
+          createdIds.push(created.id);
+        }
+        for (const item of part.items) {
+          await tx.paymentItem.create({
+            data: { paymentId, chargeId: item.chargeId, amount: new Prisma.Decimal(item.amount.toFixed(2)) },
+          });
+        }
+      }
+      for (const plan of statusPlan) {
+        if (plan.from === plan.to) continue;
+        await tx.charge.update({
+          where: { id: plan.chargeId },
+          data: plan.to === "CLOSED" ? { status: "CLOSED", closedAt: new Date() } : { status: "OPEN", closedAt: null },
+        });
+      }
+      await tx.auditActionLog.create({
+        data: {
+          actionType: "EDIT",
+          entityType: "PAYMENT",
+          entityId: payment.id,
+          actorUserId: null,
+          before: { source: "automation-api", reason, ...before } as Prisma.InputJsonValue,
+          after: { source: "automation-api", reason, parts: after, createdPaymentIds: createdIds } as Prisma.InputJsonValue,
+          undoKind: null,
+          undoPayload: Prisma.JsonNull,
+        },
+      });
+      return { status: 200, body: { dryRun: false, before, after, createdPaymentIds: createdIds, charges: statusPlan } };
+    },
+    { timeout: 20000 }
+  );
+
+  log("split", { payment: req.params.id, dryRun, status: outcome.status, reason });
+  return res.status(outcome.status).json(outcome.body);
+});
+
 export default router;
