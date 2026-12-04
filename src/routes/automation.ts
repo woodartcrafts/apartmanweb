@@ -430,7 +430,9 @@ router.post("/payments/:id/reallocate", async (req, res) => {
       let newNote = buildReallocatedNote(payment.note, leftoverCents);
       if (doorNoOverride && doorNoOverride !== doorTag?.slice(5).trim()) {
         // Daire elle verildi: nottaki DOOR etiketi yenisiyle degisir (yoksa eklenir).
-        const noteParts = parsePaymentNoteParts(newNote).filter((part) => !part.startsWith("DOOR:"));
+        const noteParts = parsePaymentNoteParts(newNote).filter(
+          (part) => !part.startsWith("DOOR:") && !part.toUpperCase().startsWith("UNCLASSIFIED_COLLECTION:")
+        );
         noteParts.splice(Math.min(noteParts.length, 2), 0, `DOOR:${doorNoOverride}`);
         newNote = noteParts.join(" | ");
       }
