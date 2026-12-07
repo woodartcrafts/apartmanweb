@@ -678,4 +678,92 @@ router.post("/payments/:id/split", async (req, res) => {
   return res.status(outcome.status).json(outcome.body);
 });
 
+// ---------------------------------------------------------------- yanlis ice aktarilan kayitlari silme
+
+const removeImportedSchema = z.object({
+  reason: z.string().trim().min(3).max(300),
+  dryRun: z.boolean().optional().default(true),
+  expenseIds: z.array(z.string().min(1)).max(20).optional().default([]),
+  paymentIds: z.array(z.string().min(1)).max(20).optional().default([]),
+});
+
+/**
+ * Bir ekstre ice aktarmasinda yanlislikla ikinci kez eklenen kayitlari siler. Dar tutuldu:
+ * yalniz o ice aktarma grubuna ait kayitlar silinir, odemenin hicbir tahakkuka bagli kalemi olmamali.
+ */
+router.post("/import-batches/:batchId/remove-records", async (req, res) => {
+  const parsed = removeImportedSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ message: "Invalid request", errors: parsed.error.issues });
+  }
+  const { reason, dryRun, expenseIds, paymentIds } = parsed.data;
+  if (expenseIds.length + paymentIds.length === 0) {
+    return res.status(400).json({ message: "Silinecek kayit verilmedi" });
+  }
+  const batchId = req.params.batchId;
+
+  const outcome = await prisma.$transaction(
+    async (tx) => {
+      const expenses = await tx.expense.findMany({ where: { id: { in: expenseIds } } });
+      const payments = await tx.payment.findMany({
+        where: { id: { in: paymentIds } },
+        include: { itemLinks: { select: { id: true } } },
+      });
+      if (expenses.length !== expenseIds.length || payments.length !== paymentIds.length) {
+        return { status: 404, body: { message: "Kayitlardan bazilari bulunamadi" } };
+      }
+      const foreign = [...expenses, ...payments].filter((row) => row.importBatchId !== batchId);
+      if (foreign.length > 0) {
+        return { status: 400, body: { message: "Kayitlar bu ice aktarma grubuna ait degil", ids: foreign.map((row) => row.id) } };
+      }
+      const linked = payments.filter((payment) => payment.itemLinks.length > 0);
+      if (linked.length > 0) {
+        return { status: 400, body: { message: "Tahakkuka bagli odeme silinemez", ids: linked.map((payment) => payment.id) } };
+      }
+
+      const plan = {
+        expenses: expenses.map((e) => ({ id: e.id, date: e.spentAt.toISOString().slice(0, 10), amount: Number(e.amount), description: e.description ?? "" })),
+        payments: payments.map((p) => ({ id: p.id, date: p.paidAt.toISOString().slice(0, 10), amount: Number(p.totalAmount), note: p.note ?? "" })),
+      };
+      if (dryRun) return { status: 200, body: { dryRun: true, ...plan } };
+
+      for (const expense of expenses) {
+        await tx.expense.delete({ where: { id: expense.id } });
+        await tx.auditActionLog.create({
+          data: {
+            actionType: "DELETE",
+            entityType: "EXPENSE",
+            entityId: expense.id,
+            actorUserId: null,
+            before: { source: "automation-api", reason, batchId, amount: Number(expense.amount), description: expense.description ?? "", reference: expense.reference ?? "" } as Prisma.InputJsonValue,
+            after: Prisma.JsonNull,
+            undoKind: null,
+            undoPayload: Prisma.JsonNull,
+          },
+        });
+      }
+      for (const payment of payments) {
+        await tx.payment.delete({ where: { id: payment.id } });
+        await tx.auditActionLog.create({
+          data: {
+            actionType: "DELETE",
+            entityType: "PAYMENT",
+            entityId: payment.id,
+            actorUserId: null,
+            before: { source: "automation-api", reason, batchId, amount: Number(payment.totalAmount), note: payment.note ?? "" } as Prisma.InputJsonValue,
+            after: Prisma.JsonNull,
+            undoKind: null,
+            undoPayload: Prisma.JsonNull,
+          },
+        });
+      }
+      return { status: 200, body: { dryRun: false, ...plan } };
+    },
+    { timeout: 20000 }
+  );
+
+  log("remove-imported-records", { batch: batchId, dryRun, status: outcome.status, reason });
+  return res.status(outcome.status).json(outcome.body);
+});
+
 export default router;
