@@ -766,4 +766,62 @@ router.post("/import-batches/:batchId/remove-records", async (req, res) => {
   return res.status(outcome.status).json(outcome.body);
 });
 
+// ---------------------------------------------------------------- gider kalemini degistirme
+
+const setExpenseItemSchema = z.object({
+  reason: z.string().trim().min(3).max(300),
+  dryRun: z.boolean().optional().default(true),
+  itemName: z.string().trim().min(1).max(100),
+});
+
+/** Tek bir giderin kalemini (kategorisini) degistirir. Tutar, tarih ve odeme yontemi degismez; denetim kaydi yazilir. */
+router.post("/expenses/:id/set-item", async (req, res) => {
+  const parsed = setExpenseItemSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ message: "Invalid request", errors: parsed.error.issues });
+  }
+  const { reason, dryRun, itemName } = parsed.data;
+  const expenseId = req.params.id;
+
+  const outcome = await prisma.$transaction(
+    async (tx) => {
+      const expense = await tx.expense.findUnique({ where: { id: expenseId }, include: { expenseItem: true } });
+      if (!expense) return { status: 404, body: { message: "Gider bulunamadi" } };
+      const target = await tx.expenseItemDefinition.findFirst({ where: { name: itemName, isActive: true } });
+      if (!target) return { status: 404, body: { message: "Gider kalemi bulunamadi", itemName } };
+
+      const plan = {
+        id: expense.id,
+        date: expense.spentAt.toISOString().slice(0, 10),
+        amount: Number(expense.amount),
+        description: expense.description ?? "",
+        fromItem: expense.expenseItem.name,
+        toItem: target.name,
+      };
+      if (dryRun || expense.expenseItemId === target.id) {
+        return { status: 200, body: { dryRun: true, unchanged: expense.expenseItemId === target.id, ...plan } };
+      }
+
+      await tx.expense.update({ where: { id: expense.id }, data: { expenseItemId: target.id } });
+      await tx.auditActionLog.create({
+        data: {
+          actionType: "EDIT",
+          entityType: "EXPENSE",
+          entityId: expense.id,
+          actorUserId: null,
+          before: { source: "automation-api", reason, expenseItem: expense.expenseItem.name } as Prisma.InputJsonValue,
+          after: { source: "automation-api", reason, expenseItem: target.name } as Prisma.InputJsonValue,
+          undoKind: null,
+          undoPayload: Prisma.JsonNull,
+        },
+      });
+      return { status: 200, body: { dryRun: false, ...plan } };
+    },
+    { timeout: 20000 }
+  );
+
+  log("set-expense-item", { expense: expenseId, dryRun, status: outcome.status, reason });
+  return res.status(outcome.status).json(outcome.body);
+});
+
 export default router;
