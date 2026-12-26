@@ -1,6 +1,10 @@
 import type { Prisma } from "@prisma/client";
 
-export type AccountTransferDirection = "VADELI_TO_TL" | "TL_TO_VADELI";
+/**
+ * KASA_TO_TL: nakit kasada toplanan paranin bankaya yatirilmasi. Banka girisidir (banka bakiyesine DAHIL),
+ * nakit kasadan cikistir; daire tahsilati ya da gider degildir. Sadece otomasyon API'si olusturur.
+ */
+export type AccountTransferDirection = "VADELI_TO_TL" | "TL_TO_VADELI" | "KASA_TO_TL";
 
 export const ACCOUNT_TRANSFER_NOTE_PREFIX = "ACCOUNT_TRANSFER:";
 export const ACCOUNT_TRANSFER_EXPENSE_ITEM_CODE = "HESAPLAR_ARASI_VIRMAN";
@@ -40,6 +44,9 @@ export function parseAccountTransferDirectionFromText(
   }
   if (text.includes(`${ACCOUNT_TRANSFER_NOTE_PREFIX}TL_TO_VADELI`)) {
     return "TL_TO_VADELI";
+  }
+  if (text.includes(`${ACCOUNT_TRANSFER_NOTE_PREFIX}KASA_TO_TL`)) {
+    return "KASA_TO_TL";
   }
   return null;
 }
@@ -120,6 +127,9 @@ export function extractAccountNumberFromDescription(description: string | null |
 export function accountTransferDirectionLabel(direction: AccountTransferDirection): string {
   if (direction === "VADELI_TO_TL") {
     return "Vadeli → TL";
+  }
+  if (direction === "KASA_TO_TL") {
+    return "Nakit kasa → Banka (yatırma)";
   }
   return "TL → Vadeli";
 }

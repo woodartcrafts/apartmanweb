@@ -4,8 +4,11 @@ import {
   detectAccountTransferFromBankDescription,
   isAccountTransferPaymentNote,
   isLikelyVadeliClosureUnclassifiedPaymentNote,
+  accountTransferDirectionLabel,
+  buildAccountTransferExpenseDescription,
   parseAccountTransferDirectionFromText,
 } from "./accountTransfer";
+import { isCashDepositExpenseDescription, shouldExcludeExpenseFromReports } from "./paymentRefund";
 import { isExcludedFromBankCashInNote, isExcludedFromBankCashOutDescription } from "./operatingBankBalance";
 
 describe("accountTransfer utils", () => {
@@ -66,5 +69,39 @@ describe("operatingBankBalance", () => {
     expect(
       isExcludedFromBankCashOutDescription("Vadeli hesaba aktarim | ACCOUNT_TRANSFER:TL_TO_VADELI")
     ).toBe(false);
+  });
+});
+
+describe("nakit kasadan bankaya yatirma (KASA_TO_TL)", () => {
+  const bankDesc = "OZCAN KUTLU*0015*DAIRE 101 nakit odemeleri*3179977657*FAST";
+
+  it("banka tarafi: virman etiketi tasir, banka girisine dahildir, daire kapatmaz", () => {
+    const note = buildAccountTransferPaymentNote({
+      reference: "11188005235620261221180649270",
+      description: bankDesc,
+      direction: "KASA_TO_TL",
+    });
+    expect(note.startsWith("BANK_REF:11188005235620261221180649270")).toBe(true);
+    expect(note).not.toContain("DOOR:");
+    expect(isAccountTransferPaymentNote(note)).toBe(true);
+    expect(parseAccountTransferDirectionFromText(note)).toBe("KASA_TO_TL");
+    expect(isExcludedFromBankCashInNote(note)).toBe(false);
+    expect(accountTransferDirectionLabel("KASA_TO_TL")).toContain("kasa");
+  });
+
+  it("kasa tarafi: gider raporlarindan haric, banka cikisina karismaz", () => {
+    const description = buildAccountTransferExpenseDescription({
+      direction: "KASA_TO_TL",
+      description: `Nakit kasadan bankaya yatirma | ${bankDesc}`,
+    });
+    expect(description).toContain("ACCOUNT_TRANSFER:KASA_TO_TL");
+    expect(isCashDepositExpenseDescription(description)).toBe(true);
+    expect(shouldExcludeExpenseFromReports({ description })).toBe(true);
+    expect(isExcludedFromBankCashOutDescription(description)).toBe(false);
+  });
+
+  it("siradan bir gider yatirma sayilmaz", () => {
+    expect(isCashDepositExpenseDescription("Bina dis kapi hidrolik degisimi")).toBe(false);
+    expect(shouldExcludeExpenseFromReports({ description: "Bina dis kapi hidrolik degisimi" })).toBe(false);
   });
 });

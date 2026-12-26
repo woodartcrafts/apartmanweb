@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { accountTransferTag } from "./accountTransfer";
 
 export const PAYMENT_REFUND_NOTE_PREFIX = "PAYMENT_REFUND:";
 export const PAYMENT_REFUND_EXPENSE_ITEM_CODE = "AIDAT_IADESI";
@@ -48,6 +49,11 @@ export function isPaymentRefundExpenseDescription(description: string | null | u
   return parsePaymentRefundDoorsFromText(description).length > 0;
 }
 
+/** Nakit kasadan bankaya yatirma: gider degil, kasalar arasi para tasima. */
+export function isCashDepositExpenseDescription(description: string | null | undefined): boolean {
+  return (description ?? "").includes(accountTransferTag("KASA_TO_TL"));
+}
+
 export function isPaymentRefundExpenseItemCode(code: string | null | undefined): boolean {
   return (code ?? "").trim().toUpperCase() === PAYMENT_REFUND_EXPENSE_ITEM_CODE;
 }
@@ -59,7 +65,8 @@ export function shouldExcludeExpenseFromReports(params: {
 }): boolean {
   return (
     isPaymentRefundExpenseDescription(params.description) ||
-    isPaymentRefundExpenseItemCode(params.expenseItemCode)
+    isPaymentRefundExpenseItemCode(params.expenseItemCode) ||
+    isCashDepositExpenseDescription(params.description)
   );
 }
 
@@ -85,8 +92,8 @@ export function buildPaymentRefundLedgerDescription(description: string | null |
 /**
  * Gider raporlarindan aidat iadelerini ayiklayan Prisma filtresi.
  *
- * Iade bir gider degil, tahsilatin geri donmesi; "ne harcadik" sorusunun
- * cevabina karismamali. Banka bakiyesi ve kasa hareketi raporlari ise bu
+ * Iade bir gider degil, tahsilatin geri donmesi; nakit kasadan bankaya yatirma da
+ * gider degil, para tasima. Ikisi de "ne harcadik" sorusunun cevabina karismamali. Banka bakiyesi ve kasa hareketi raporlari ise bu
  * filtreyi kullanmaz: para gercekten bankadan cikiyor.
  */
 export const prismaExcludePaymentRefundExpenses = {
@@ -94,6 +101,7 @@ export const prismaExcludePaymentRefundExpenses = {
     OR: [
       { description: { contains: PAYMENT_REFUND_NOTE_PREFIX } },
       { expenseItem: { code: PAYMENT_REFUND_EXPENSE_ITEM_CODE } },
+      { description: { contains: accountTransferTag("KASA_TO_TL") } },
     ],
   },
 } satisfies Prisma.ExpenseWhereInput;

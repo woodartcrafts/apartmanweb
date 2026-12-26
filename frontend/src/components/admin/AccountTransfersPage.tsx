@@ -77,6 +77,7 @@ export function AccountTransfersPage({ loading, rows, filter, setFilter, refresh
               <option value="">Hepsi</option>
               <option value="VADELI_TO_TL">Vadeli → TL</option>
               <option value="TL_TO_VADELI">TL → Vadeli</option>
+              <option value="KASA_TO_TL">Nakit kasa → Banka</option>
             </select>
           </label>
         </div>

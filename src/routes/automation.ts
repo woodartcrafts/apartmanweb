@@ -5,6 +5,12 @@ import multer from "multer";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../db";
+import {
+  ACCOUNT_TRANSFER_EXPENSE_ITEM_CODE,
+  ACCOUNT_TRANSFER_EXPENSE_ITEM_NAME,
+  buildAccountTransferExpenseDescription,
+  buildAccountTransferPaymentNote,
+} from "../utils/accountTransfer";
 import { buildDifferenceReport } from "../utils/differenceReport";
 import { buildLeftoverNotes } from "../utils/leftoverNotes";
 import { importBankStatementFile, previewBankStatementFile } from "./admin";
@@ -821,6 +827,112 @@ router.post("/expenses/:id/set-item", async (req, res) => {
   );
 
   log("set-expense-item", { expense: expenseId, dryRun, status: outcome.status, reason });
+  return res.status(outcome.status).json(outcome.body);
+});
+
+// ---------------------------------------------------------------- nakit kasadan bankaya yatirma
+
+const cashDepositSchema = z.object({
+  reason: z.string().trim().min(3).max(300),
+  dryRun: z.boolean().optional().default(true),
+  /** Ekstredeki satirin referansi (BANK_REF). Ayni referans ikinci kez islenmez. */
+  reference: z.string().trim().min(5).max(120),
+  /** Ekstredeki islem zamani (ISO, ornegin 2026-12-21T18:06:49+03:00). */
+  occurredAt: z.string().datetime({ offset: true }),
+  amount: z.number().positive().max(10_000_000),
+  /** Ekstredeki aciklamanin aynisi (degistirilmeden saklanir). */
+  description: z.string().trim().min(1).max(500),
+});
+
+/**
+ * Nakit kasada toplanan paranin bankaya yatirilmasini kaydeder; ekstre satiri daire tahsilati olarak ISLENMEZ.
+ * - Banka tarafi: BANK_TRANSFER tahsilat (daireye bagli degil, ACCOUNT_TRANSFER:KASA_TO_TL) -> banka bakiyesine girer.
+ * - Kasa tarafi: ayni tutarda NAKIT cikis (Hesaplar Arasi Virman kalemi) -> nakit kasa duser; gider raporlarina girmez.
+ */
+router.post("/cash-deposits", async (req, res) => {
+  const parsed = cashDepositSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ message: "Invalid request", errors: parsed.error.issues });
+  }
+  const { reason, dryRun, reference, occurredAt, amount, description } = parsed.data;
+  const when = new Date(occurredAt);
+  const expenseReference = `KASA_YATIRMA:${reference}`;
+
+  const outcome = await prisma.$transaction(
+    async (tx) => {
+      const existingPayment = await tx.payment.findFirst({
+        where: { note: { startsWith: `BANK_REF:${reference}` } },
+        select: { id: true },
+      });
+      const existingExpense = await tx.expense.findFirst({
+        where: { reference: expenseReference },
+        select: { id: true },
+      });
+      if (existingPayment || existingExpense) {
+        return {
+          status: 409,
+          body: { message: "Bu referans daha once islenmis", paymentId: existingPayment?.id, expenseId: existingExpense?.id },
+        };
+      }
+
+      const paymentNote = buildAccountTransferPaymentNote({ reference, description, direction: "KASA_TO_TL" });
+      const expenseDescription = buildAccountTransferExpenseDescription({
+        direction: "KASA_TO_TL",
+        description: `Nakit kasadan bankaya yatirma | ${description}`,
+      });
+      const plan = {
+        occurredAt: when.toISOString(),
+        amount,
+        bankSide: { method: "BANK_TRANSFER", note: paymentNote },
+        cashSide: { method: "CASH", item: ACCOUNT_TRANSFER_EXPENSE_ITEM_NAME, description: expenseDescription, reference: expenseReference },
+      };
+      if (dryRun) {
+        return { status: 200, body: { dryRun: true, ...plan } };
+      }
+
+      const item = await tx.expenseItemDefinition.upsert({
+        where: { code: ACCOUNT_TRANSFER_EXPENSE_ITEM_CODE },
+        update: { name: ACCOUNT_TRANSFER_EXPENSE_ITEM_NAME, isActive: true },
+        create: { code: ACCOUNT_TRANSFER_EXPENSE_ITEM_CODE, name: ACCOUNT_TRANSFER_EXPENSE_ITEM_NAME, isActive: true },
+      });
+      const payment = await tx.payment.create({
+        data: { paidAt: when, totalAmount: amount, method: "BANK_TRANSFER", note: paymentNote },
+        select: { id: true },
+      });
+      const expense = await tx.expense.create({
+        data: {
+          expenseItemId: item.id,
+          spentAt: when,
+          amount,
+          paymentMethod: "CASH",
+          description: expenseDescription,
+          reference: expenseReference,
+        },
+        select: { id: true },
+      });
+      for (const [entityType, entityId] of [
+        ["PAYMENT", payment.id],
+        ["EXPENSE", expense.id],
+      ] as const) {
+        await tx.auditActionLog.create({
+          data: {
+            actionType: "EDIT",
+            entityType,
+            entityId,
+            actorUserId: null,
+            before: { source: "automation-api", reason, kind: "CASH_DEPOSIT", state: "YOK" } as Prisma.InputJsonValue,
+            after: { source: "automation-api", reason, kind: "CASH_DEPOSIT", state: "OLUSTURULDU", reference, amount } as Prisma.InputJsonValue,
+            undoKind: null,
+            undoPayload: Prisma.JsonNull,
+          },
+        });
+      }
+      return { status: 201, body: { dryRun: false, paymentId: payment.id, expenseId: expense.id, ...plan } };
+    },
+    { timeout: 20000 }
+  );
+
+  log("cash-deposit", { reference, amount, dryRun, status: outcome.status, reason });
   return res.status(outcome.status).json(outcome.body);
 });
 

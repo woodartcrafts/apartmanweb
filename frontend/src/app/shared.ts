@@ -567,7 +567,7 @@ export type UnclassifiedPaymentRow = PaymentListRow;
 
 export type UnclassifiedExpenseRow = ExpenseReportRow;
 
-export type AccountTransferDirection = "VADELI_TO_TL" | "TL_TO_VADELI";
+export type AccountTransferDirection = "VADELI_TO_TL" | "TL_TO_VADELI" | "KASA_TO_TL";
 
 export type AccountTransferRow = {
   id: string;
