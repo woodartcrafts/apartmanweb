@@ -173,7 +173,8 @@ export function resolveFixedAmountSplit(
  * ciftin tek bir uyesinin gecmesi de bolme icin yeterli sayilir.
  */
 export function resolveKnownPairDoorNos(description: string | null | undefined): string[] {
-  const text = toAsciiLower((description ?? "").trim());
+  // "45 GUNLUK" (gaz donemi) bir daire numarasi degildir; cift tespitinden once metinden cikarilir.
+  const text = toAsciiLower((description ?? "").trim()).replace(/\b\d{1,3}\s*gunluk\b/g, " ");
   if (!text.trim()) {
     return [];
   }

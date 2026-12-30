@@ -39,7 +39,14 @@ export function resolvePairSplitDoorNos(description: string, validDoorNos: Set<s
   }
 
   const normalizedPair = pair.map((doorNo) => normalizeDoorNoForCompare(doorNo));
-  const explicitDoorNos = collectExplicitDoorCapturesFromNormalizedText(toAsciiLower(description))
+  const normalizedText = toAsciiLower(description);
+  // "D41" gibi ayracsiz yazim da ACIK daire sayilir (yalniz cift disi daire kontrolu icin; "d0galgaz"
+  // gibi bozulmalar `\b` yuzunden buraya takilmaz). Aksi halde "... D41 ... 45 GUNLUK" aciklamasi
+  // "45" yuzunden 35/45 ciftine bolunuyordu (30.12.2026, Melis Oksuz / D41).
+  const explicitDoorNos = [
+    ...collectExplicitDoorCapturesFromNormalizedText(normalizedText),
+    ...[...normalizedText.matchAll(/\bd0*(\d{1,4})\b/g)].map((m) => m[1]),
+  ]
     .map((doorNo) => normalizeDoorNoForCompare(doorNo))
     .filter((doorNo) => validDoorNos.has(doorNo));
 

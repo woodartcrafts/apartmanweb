@@ -95,3 +95,18 @@ describe("planAutoSplit", () => {
     expect(rows).toEqual([already]);
   });
 });
+
+describe("30.12.2026 Melis Oksuz D41 regresyonu", () => {
+  const doors = new Set(["35", "41", "45", "48", "65"]);
+
+  it("'D41 ... 45 GUNLUK' aciklamasi 35/45 ciftine bolunmez", () => {
+    expect(
+      resolvePairSplitDoorNos("MELİS ÖKSÜZ*0062*SUZAN ALTUNTAŞ D41 KASIM2026 YAKIT 45 GÜNLÜK*2395000236*FAST", doors)
+    ).toEqual([]);
+  });
+
+  it("'45 gunluk' tek basina cift tespiti yapmaz, gercek cift yine bolunur", () => {
+    expect(resolvePairSplitDoorNos("Kasim 45 gunluk dogalgaz odemesi", doors)).toEqual([]);
+    expect(resolvePairSplitDoorNos("Kemal Karaman D-35 ve D-45 Aralik dogalgaz", doors)).toEqual(["35", "45"]);
+  });
+});
